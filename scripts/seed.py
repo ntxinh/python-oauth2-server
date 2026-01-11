@@ -12,43 +12,107 @@ from sqlalchemy import select
 from app.core.security import get_password_hash
 from app.db.session import async_session_maker
 from app.models.oauth2 import OAuth2Client
+from app.models.tenant import Tenant, TenantUser
 from app.models.user import User
 
 
 async def seed_database():
-    """Create initial users and clients for testing."""
+    """Create initial users, tenants, and clients for testing."""
     async with async_session_maker() as db:
-        stmt = select(User).where(User.username == "testuser")
-        result = await db.execute(stmt)
-        if not result.scalar_one_or_none():
-            user = User(
-                username="testuser",
-                email="testuser@example.com",
-                hashed_password=get_password_hash("password123"),
-                full_name="Test User",
-                is_active=True,
-            )
-            db.add(user)
-            print("✓ Created user: testuser / password123")
-        else:
-            print("• User 'testuser' already exists")
+        # Create Tenants
+        tenants_data = [
+            {"name": "Acme Corp (US)", "timezone": "America/New_York"},
+            {"name": "Tokyo Office", "timezone": "Asia/Tokyo"},
+            {"name": "London Branch", "timezone": "Europe/London"},
+            {"name": "Sydney Division", "timezone": "Australia/Sydney"},
+        ]
 
-        stmt = select(User).where(User.username == "admin")
-        result = await db.execute(stmt)
-        if not result.scalar_one_or_none():
-            admin = User(
-                username="admin",
-                email="admin@example.com",
-                hashed_password=get_password_hash("admin123"),
-                full_name="Admin User",
-                is_active=True,
-                is_superuser=True,
-            )
-            db.add(admin)
-            print("✓ Created user: admin / admin123")
-        else:
-            print("• User 'admin' already exists")
+        created_tenants = {}
+        for tenant_data in tenants_data:
+            stmt = select(Tenant).where(Tenant.name == tenant_data["name"])
+            result = await db.execute(stmt)
+            existing = result.scalar_one_or_none()
+            if not existing:
+                tenant = Tenant(name=tenant_data["name"], timezone=tenant_data["timezone"])
+                db.add(tenant)
+                await db.flush()
+                created_tenants[tenant_data["name"]] = tenant
+                print(f"✓ Created tenant: {tenant_data['name']} ({tenant_data['timezone']})")
+            else:
+                created_tenants[tenant_data["name"]] = existing
+                print(f"• Tenant '{tenant_data['name']}' already exists")
 
+        # Create Users
+        users_data = [
+            {
+                "username": "testuser",
+                "email": "testuser@example.com",
+                "password": "password123",
+                "full_name": "Test User",
+                "tenant": "Acme Corp (US)",
+            },
+            {
+                "username": "admin",
+                "email": "admin@example.com",
+                "password": "admin123",
+                "full_name": "Admin User",
+                "is_superuser": True,
+                "tenant": "Acme Corp (US)",
+            },
+            {
+                "username": "tokyo_user",
+                "email": "tokyo@example.com",
+                "password": "password123",
+                "full_name": "Tokyo User",
+                "tenant": "Tokyo Office",
+            },
+            {
+                "username": "london_user",
+                "email": "london@example.com",
+                "password": "password123",
+                "full_name": "London User",
+                "tenant": "London Branch",
+            },
+            {
+                "username": "sydney_user",
+                "email": "sydney@example.com",
+                "password": "password123",
+                "full_name": "Sydney User",
+                "tenant": "Sydney Division",
+            },
+        ]
+
+        for user_data in users_data:
+            stmt = select(User).where(User.username == user_data["username"])
+            result = await db.execute(stmt)
+            existing_user = result.scalar_one_or_none()
+
+            if not existing_user:
+                user = User(
+                    username=user_data["username"],
+                    email=user_data["email"],
+                    hashed_password=get_password_hash(user_data["password"]),
+                    full_name=user_data["full_name"],
+                    is_active=True,
+                    is_superuser=user_data.get("is_superuser", False),
+                )
+                db.add(user)
+                await db.flush()
+
+                # Associate user with tenant
+                tenant = created_tenants.get(user_data["tenant"])
+                if tenant:
+                    tenant_user = TenantUser(tenant_id=tenant.id, user_id=user.id)
+                    db.add(tenant_user)
+
+                print(
+                    f"✓ Created user: {user_data['username']} / {user_data['password']} "
+                    f"(tenant: {user_data['tenant']})"
+                )
+            else:
+                print(f"• User '{user_data['username']}' already exists")
+
+        # Create OAuth2 Clients
         stmt = select(OAuth2Client).where(OAuth2Client.client_name == "Test Web App")
         result = await db.execute(stmt)
         if not result.scalar_one_or_none():
@@ -118,6 +182,12 @@ async def seed_database():
 
         await db.commit()
         print("\n✅ Database seeding complete!")
+        print("\n📋 Multi-tenancy Summary:")
+        print("  • testuser, admin → Acme Corp (US) - America/New_York")
+        print("  • tokyo_user → Tokyo Office - Asia/Tokyo")
+        print("  • london_user → London Branch - Europe/London")
+        print("  • sydney_user → Sydney Division - Australia/Sydney")
+        print("\n⏰ ROPC tokens expire at midnight in each tenant's timezone")
 
 
 if __name__ == "__main__":

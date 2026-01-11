@@ -21,8 +21,10 @@ from app.api.schemas import (
 )
 from app.core.config import settings
 from app.core.security import verify_password
+from app.core.timezone import get_seconds_until_midnight
 from app.db.session import get_db
 from app.models.oauth2 import OAuth2AuthorizationCode, OAuth2Client, OAuth2Token
+from app.models.tenant import TenantUser
 from app.models.user import User
 from app.oauth2.token import generate_token
 
@@ -245,13 +247,36 @@ async def token_endpoint(
             },
         )
 
+    # ROPC grants expire at midnight in tenant's timezone (force daily re-login)
+    if grant_type == "password" and user:
+        # Get user's tenant timezone
+        tenant_timezone = "UTC"
+        stmt = select(TenantUser).where(TenantUser.user_id == user.id).limit(1)
+        result = await db.execute(stmt)
+        tenant_user = result.scalar_one_or_none()
+        if tenant_user:
+            await db.refresh(tenant_user, ["tenant"])
+            if tenant_user.tenant:
+                tenant_timezone = tenant_user.tenant.timezone
+                logger.debug(f"User {user.username} in tenant timezone: {tenant_timezone}")
+
+        expires_in = get_seconds_until_midnight(tenant_timezone)
+        include_refresh_token = False
+        logger.info(
+            f"ROPC token for user {user.username} expires in {expires_in}s "
+            f"(midnight in {tenant_timezone})"
+        )
+    else:
+        expires_in = settings.access_token_expire_minutes * 60
+        include_refresh_token = grant_type != "client_credentials"
+
     token_data = generate_token(
         client=client,
         grant_type=grant_type,
         user=user,
         scope=token_scope,
-        expires_in=settings.access_token_expire_minutes * 60,
-        include_refresh_token=grant_type != "client_credentials",
+        expires_in=expires_in,
+        include_refresh_token=include_refresh_token,
     )
 
     oauth2_token = OAuth2Token(

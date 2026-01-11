@@ -20,6 +20,11 @@ A production-grade OAuth2/OIDC Authorization Server built with Python, FastAPI, 
   - Token introspection (RFC 7662)
   - Token revocation (RFC 7009)
 
+- **Multi-Tenancy**
+  - Tenant-based user organization
+  - Per-tenant timezone configuration
+  - ROPC tokens expire at midnight in tenant's timezone (daily re-login)
+
 - **Modern Stack**
   - FastAPI with async/await
   - SQLAlchemy 2.0 with async support
@@ -27,6 +32,7 @@ A production-grade OAuth2/OIDC Authorization Server built with Python, FastAPI, 
   - Alembic for migrations
   - Loguru for logging
   - Ruff for linting
+  - TailwindCSS for UI
 
 ## Endpoints
 
@@ -39,6 +45,37 @@ A production-grade OAuth2/OIDC Authorization Server built with Python, FastAPI, 
 | `/oauth/userinfo` | GET | OIDC UserInfo endpoint |
 | `/.well-known/openid-configuration` | GET | OIDC Discovery document |
 | `/.well-known/jwks.json` | GET | JSON Web Key Set |
+
+## Database Schema
+
+```
+┌─────────────┐       ┌──────────────┐       ┌─────────────┐
+│   tenants   │       │ tenant_users │       │    users    │
+├─────────────┤       ├──────────────┤       ├─────────────┤
+│ id          │───┐   │ id           │   ┌───│ id          │
+│ name        │   └──▶│ tenant_id    │   │   │ username    │
+│ timezone    │       │ user_id      │◀──┘   │ email       │
+│ created_at  │       │ created_at   │       │ password    │
+│ updated_at  │       │ updated_at   │       │ full_name   │
+└─────────────┘       └──────────────┘       │ is_active   │
+                                             │ created_at  │
+┌─────────────────┐                          │ updated_at  │
+│ oauth2_clients  │                          └─────────────┘
+├─────────────────┤                                 │
+│ id              │                                 │
+│ client_id       │       ┌─────────────────┐       │
+│ client_secret   │       │  oauth2_tokens  │       │
+│ client_name     │       ├─────────────────┤       │
+│ redirect_uris   │◀──────│ client_id       │       │
+│ scope           │       │ user_id         │◀──────┘
+│ grant_types     │       │ access_token    │
+│ response_types  │       │ refresh_token   │
+│ is_confidential │       │ scope           │
+│ is_active       │       │ expires_in      │
+└─────────────────┘       │ issued_at       │
+                          │ revoked         │
+                          └─────────────────┘
+```
 
 ## Quick Start
 
@@ -61,6 +98,9 @@ uv pip install -e ".[dev]"
 # Copy environment file
 cp .env.example .env
 
+# Create data directory
+mkdir -p data
+
 # Run database migrations
 alembic upgrade head
 
@@ -75,9 +115,15 @@ uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 
 After seeding, you'll have:
 
-**Users:**
-- `testuser` / `password123`
-- `admin` / `admin123`
+**Users & Tenants:**
+
+| Username | Password | Tenant | Timezone |
+|----------|----------|--------|----------|
+| `testuser` | `password123` | Acme Corp (US) | America/New_York |
+| `admin` | `admin123` | Acme Corp (US) | America/New_York |
+| `tokyo_user` | `password123` | Tokyo Office | Asia/Tokyo |
+| `london_user` | `password123` | London Branch | Europe/London |
+| `sydney_user` | `password123` | Sydney Division | Australia/Sydney |
 
 **OAuth2 Clients:**
 
@@ -86,6 +132,26 @@ After seeding, you'll have:
 | Web App | `test-web-client` | `test-web-secret` | authorization_code, refresh_token |
 | Mobile App | `test-mobile-client` | (none - public) | authorization_code, refresh_token |
 | Service | `test-service-client` | `test-service-secret` | client_credentials, password |
+
+## Multi-Tenancy & Timezone-Based Token Expiration
+
+When using **Resource Owner Password Credentials (ROPC)** grant type:
+
+1. The server looks up the user's tenant membership
+2. Gets the tenant's configured timezone (e.g., `Asia/Tokyo`)
+3. Calculates seconds until midnight in that timezone
+4. Issues a token that expires at midnight (minimum 1 hour)
+5. No refresh token is issued — **users must re-login daily**
+
+This ensures users in different timezones experience consistent daily session expiration at their local midnight.
+
+### Example: Token Expiration by Timezone
+
+| User | Tenant Timezone | Current Time (UTC) | Token Expires At |
+|------|-----------------|-------------------|------------------|
+| testuser | America/New_York (UTC-5) | 14:00 UTC | 05:00 UTC (midnight ET) |
+| tokyo_user | Asia/Tokyo (UTC+9) | 14:00 UTC | 15:00 UTC (midnight JST) |
+| london_user | Europe/London (UTC+0) | 14:00 UTC | 00:00 UTC (midnight GMT) |
 
 ## Usage Examples
 
@@ -140,13 +206,24 @@ curl -X POST http://localhost:8000/oauth/token \
 ### Resource Owner Password Credentials (ROPC)
 
 ```bash
+# Token expires at midnight in user's tenant timezone
 curl -X POST http://localhost:8000/oauth/token \
   -H "Content-Type: application/x-www-form-urlencoded" \
   -u "test-service-client:test-service-secret" \
   -d "grant_type=password" \
-  -d "username=testuser" \
+  -d "username=tokyo_user" \
   -d "password=password123" \
   -d "scope=openid profile email"
+```
+
+Response includes `expires_in` calculated to midnight in Asia/Tokyo:
+```json
+{
+  "access_token": "eyJ...",
+  "token_type": "Bearer",
+  "expires_in": 36000,
+  "scope": "openid profile email"
+}
 ```
 
 ### Client Credentials
@@ -189,6 +266,8 @@ curl http://localhost:8000/oauth/userinfo \
 python-oauth2-server/
 ├── alembic/                 # Database migrations
 │   ├── versions/
+│   │   ├── 001_initial.py
+│   │   └── 002_add_tenants.py
 │   └── env.py
 ├── app/
 │   ├── api/
@@ -201,18 +280,20 @@ python-oauth2-server/
 │   ├── core/
 │   │   ├── config.py        # Settings
 │   │   ├── logging.py       # Loguru setup
-│   │   └── security.py      # Password/JWT utils
+│   │   ├── security.py      # Password/JWT utils
+│   │   └── timezone.py      # Timezone utilities
 │   ├── db/
 │   │   └── session.py       # Database session
 │   ├── models/
 │   │   ├── base.py          # Base model
 │   │   ├── oauth2.py        # OAuth2 models
+│   │   ├── tenant.py        # Tenant models
 │   │   └── user.py          # User model
 │   ├── oauth2/
 │   │   ├── grants.py        # Grant implementations
 │   │   ├── server.py        # Authorization server
 │   │   └── token.py         # Token generation
-│   ├── templates/           # Jinja2 templates
+│   ├── templates/           # Jinja2 + TailwindCSS templates
 │   │   ├── base.html
 │   │   ├── login.html
 │   │   ├── consent.html
@@ -259,6 +340,7 @@ alembic revision --autogenerate -m "description"
 - Consider using Redis for token storage
 - Add proper client authentication for introspection/revocation
 - Review and restrict CORS origins
+- Validate timezone strings against known IANA timezones
 
 ## License
 

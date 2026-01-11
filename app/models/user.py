@@ -29,6 +29,11 @@ class User(Base, TimestampMixin):
         back_populates="user",
         cascade="all, delete-orphan",
     )
+    tenant_memberships: Mapped[list["TenantUser"]] = relationship(  # noqa: F821
+        "TenantUser",
+        back_populates="user",
+        cascade="all, delete-orphan",
+    )
 
     def get_user_id(self) -> int:
         """Get user ID for authlib."""
