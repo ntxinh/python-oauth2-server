@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+
+{% block title %}Authorize - OAuth2 Authorization{% endblock %}
+
+{% block content %}
+<div class="card">
+    <div class="header">
+        <h1>Authorize Application</h1>
+        <p>Review the permissions being requested</p>
+    </div>
+
+    <div class="client-info">
+        <div class="client-name">{{ client.client_name }}</div>
+        <div class="client-id">{{ client.client_id[:16] }}...</div>
+    </div>
+
+    <div style="text-align: center; margin-bottom: 1.5rem;">
+        <p style="font-size: 0.875rem; color: var(--text-muted);">
+            Welcome, <strong>{{ user.username }}</strong>
+        </p>
+    </div>
+
+    <form method="post" action="/oauth/authorize">
+        <input type="hidden" name="client_id" value="{{ client.client_id }}">
+        <input type="hidden" name="redirect_uri" value="{{ redirect_uri }}">
+        <input type="hidden" name="scope" value="{{ scope }}">
+        <input type="hidden" name="response_type" value="{{ response_type }}">
+        {% if state %}
+        <input type="hidden" name="state" value="{{ state }}">
+        {% endif %}
+        {% if code_challenge %}
+        <input type="hidden" name="code_challenge" value="{{ code_challenge }}">
+        <input type="hidden" name="code_challenge_method" value="{{ code_challenge_method }}">
+        {% endif %}
+        {% if nonce %}
+        <input type="hidden" name="nonce" value="{{ nonce }}">
+        {% endif %}
+        <input type="hidden" name="user_authenticated" value="true">
+
+        {% if scopes %}
+        <div class="scopes">
+            <div class="scopes-header">This application is requesting access to:</div>
+            <div class="scope-list">
+                {% for s in scopes %}
+                <span class="scope-badge">
+                    {% if s == 'openid' %}
+                    🔐 OpenID (Sign in)
+                    {% elif s == 'profile' %}
+                    👤 Profile information
+                    {% elif s == 'email' %}
+                    📧 Email address
+                    {% elif s == 'offline_access' %}
+                    🔄 Offline access
+                    {% else %}
+                    {{ s }}
+                    {% endif %}
+                </span>
+                {% endfor %}
+            </div>
+        </div>
+        {% endif %}
+
+        <div class="button-group">
+            <button type="submit" name="consent" value="deny" class="btn btn-secondary">Deny</button>
+            <button type="submit" name="consent" value="allow" class="btn btn-primary">Authorize</button>
+        </div>
+    </form>
+
+    <div class="footer">
+        <p>You can revoke this access at any time from your account settings.</p>
+    </div>
+</div>
+{% endblock %}

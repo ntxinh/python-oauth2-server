@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+
+{% block title %}Error - OAuth2 Authorization{% endblock %}
+
+{% block content %}
+<div class="card">
+    <div class="header">
+        <h1 style="color: #dc2626;">Authorization Error</h1>
+        <p>Something went wrong</p>
+    </div>
+
+    <div class="error-message">
+        <strong>{{ error }}</strong>
+        {% if error_description %}
+        <p style="margin-top: 0.5rem;">{{ error_description }}</p>
+        {% endif %}
+    </div>
+
+    <div class="footer">
+        <p>Please contact the application developer or try again.</p>
+    </div>
+</div>
+{% endblock %}

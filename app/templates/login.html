@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+
+{% block title %}Sign In - OAuth2 Authorization{% endblock %}
+
+{% block content %}
+<div class="card">
+    <div class="header">
+        <h1>Sign In</h1>
+        <p>Authorize access to your account</p>
+    </div>
+
+    <div class="client-info">
+        <div class="client-name">{{ client.client_name }}</div>
+        <div class="client-id">{{ client.client_id[:16] }}...</div>
+    </div>
+
+    {% if error %}
+    <div class="error-message">
+        {{ error }}
+    </div>
+    {% endif %}
+
+    <form method="post" action="/oauth/authorize">
+        <input type="hidden" name="client_id" value="{{ client.client_id }}">
+        <input type="hidden" name="redirect_uri" value="{{ redirect_uri }}">
+        <input type="hidden" name="scope" value="{{ scope }}">
+        <input type="hidden" name="response_type" value="{{ response_type }}">
+        {% if state %}
+        <input type="hidden" name="state" value="{{ state }}">
+        {% endif %}
+        {% if code_challenge %}
+        <input type="hidden" name="code_challenge" value="{{ code_challenge }}">
+        <input type="hidden" name="code_challenge_method" value="{{ code_challenge_method }}">
+        {% endif %}
+        {% if nonce %}
+        <input type="hidden" name="nonce" value="{{ nonce }}">
+        {% endif %}
+
+        <div class="form-group">
+            <label for="username">Username</label>
+            <input type="text" id="username" name="username" required autofocus autocomplete="username">
+        </div>
+
+        <div class="form-group">
+            <label for="password">Password</label>
+            <input type="password" id="password" name="password" required autocomplete="current-password">
+        </div>
+
+        {% if scopes %}
+        <div class="scopes">
+            <div class="scopes-header">This application is requesting access to:</div>
+            <div class="scope-list">
+                {% for s in scopes %}
+                <span class="scope-badge">{{ s }}</span>
+                {% endfor %}
+            </div>
+        </div>
+        {% endif %}
+
+        <div class="button-group">
+            <button type="submit" name="consent" value="deny" class="btn btn-secondary">Deny</button>
+            <button type="submit" name="consent" value="allow" class="btn btn-primary">Allow</button>
+        </div>
+    </form>
+
+    <div class="footer">
+        <p>By authorizing, you agree to share the requested information with this application.</p>
+    </div>
+</div>
+{% endblock %}
